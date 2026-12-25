@@ -14,7 +14,7 @@ test("package.json engines.node matches the runtime minimum definition", () => {
 test("CI matrix covers Ubuntu, macOS and Windows on Node 20 and 22", () => {
   const root = fileURLToPath(new URL("../", import.meta.url));
   const workflow = readFileSync(`${root}.github/workflows/test.yml`, "utf8");
-  for (const entry of ["ubuntu-latest", "macos-latest", "windows-latest", "20", "22"]) {
+  for (const entry of ["ubuntu-latest", "macos-15-intel", "windows-latest", "20", "22"]) {
     assert.ok(workflow.includes(entry), `CI matrix must include ${entry}`);
   }
   assert.match(workflow, /scripts\/smoke-install\.mjs/);
