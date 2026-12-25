@@ -1,0 +1,25 @@
+{
+  "schema_version": 2,
+  "state_dir": ".git/git-workflow",
+  "repos": {
+    "app": {
+      "root": ".",
+      "remote": "origin",
+      "push_branches": ["main"],
+      "project": "app"
+    }
+  },
+  "scopes": {
+    "app-project": {
+      "repo": "app",
+      "include": ["**"],
+      "exclude": [],
+      "allow_untracked": []
+    }
+  },
+  "gates": {
+    "app-project": {
+      "app": [["npm", "test"]]
+    }
+  }
+}

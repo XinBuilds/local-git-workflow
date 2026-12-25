@@ -1,0 +1,17 @@
+{
+  "name": "local-git-workflow",
+  "version": "0.10.0",
+  "private": true,
+  "type": "module",
+  "description": "Portable local Git triage and gated scoped sync workflow for coding agents",
+  "license": "SEE LICENSE IN LICENSE",
+  "bin": {
+    "git-workflow": "./bin/git-workflow.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test"
+  }
+}

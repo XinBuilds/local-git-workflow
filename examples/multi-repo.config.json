@@ -1,0 +1,40 @@
+{
+  "schema_version": 2,
+  "state_dir": ".git/git-workflow",
+  "repos": {
+    "web": {
+      "root": "..",
+      "remote": "origin",
+      "push_branches": ["main"],
+      "project": "web"
+    },
+    "api": {
+      "root": "../../api",
+      "remote": "origin",
+      "push_branches": ["main"],
+      "project": "api"
+    }
+  },
+  "scopes": {
+    "web-project": {
+      "repo": "web",
+      "include": ["**"],
+      "exclude": [],
+      "allow_untracked": []
+    },
+    "api-project": {
+      "repo": "api",
+      "include": ["src/**", "tests/**"],
+      "exclude": ["**/dist/**"],
+      "allow_untracked": []
+    }
+  },
+  "gates": {
+    "web-project": {
+      "web": [["npm", "test"]]
+    },
+    "api-project": {
+      "api": [["npm", "run", "typecheck"]]
+    }
+  }
+}
