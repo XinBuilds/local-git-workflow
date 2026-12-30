@@ -129,6 +129,10 @@ git-workflow sync --policy git-workflow.config.json \
 git-workflow sync --policy git-workflow.config.json \
   --repo app --scope project --reviewed [--plan] [--push] [--json]
 
+# Commit several policy-declared scopes as one maintenance commit after every component gate
+git-workflow sync-bundle --policy git-workflow.config.json \
+  --bundle maintenance --owned-manifest session-owned.json --reviewed --json
+
 # Generate a session-owned manifest from explicit paths (schema v1)
 git-workflow manifest --policy git-workflow.config.json \
   --repo app --scope project --session-id <id> \
@@ -149,8 +153,10 @@ git-workflow status --policy git-workflow.config.json --json
 - `schema_version: 2`, with a required `state_dir` relative to the policy file; locks and state stay there and never enter a worktree or commit; policy paths (`root`, `state_dir`, `cwd`) and manifest paths use relative POSIX `/` paths, and drive prefixes or backslashes are rejected;
 - `repos.<key>` declares `root`, `remote`, `push_branches`, optional `commit_branches`, and optional default `project`; any repository key is allowed;
 - project scopes require a gate unless `gate_required: false` is explicit; gates are argv arrays and run from the repository root unless a scope overrides `cwd`;
+- optional `bundles` declare one repository and two or more component scope parts; a bundle changes commit grouping only and never bypasses component matching, gates or ownership checks;
 - `commit_branches` controls local commits (falling back to `push_branches`); `push_branches` controls push only;
 - untracked files are excluded by default unless explicitly allowed or listed in an owned manifest; `--plan --push` is rejected with exit code 2.
+- `sync-bundle` runs every component gate before staging; one failure produces no staged paths and no commit, while success creates one `<prefix>: <repo> bundle <name>` commit; overlapping component ownership blocks with `BUNDLE_SCOPE_OVERLAP`; `manifest --bundle` creates the owned manifest for the same bundle.
 
 ## License, contributions, and versioning
 

@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { lstatSync, readFileSync } from "node:fs";
 import path from "node:path";
 
-import { compileScope, loadPolicy, matchesScope } from "./policy.mjs";
+import { compileBundle, compileScope, loadPolicy, matchesScope } from "./policy.mjs";
 import { git, listChanges } from "./repo.mjs";
 
 export const OWNED_MANIFEST_SCHEMA_VERSION = 1;
@@ -167,6 +167,7 @@ export function generateOwnedManifest({
   repo,
   scope,
   project,
+  bundle,
   stateDir,
   sessionId,
   paths,
@@ -175,8 +176,11 @@ export function generateOwnedManifest({
     throw manifestError("MANIFEST_PATHS_REQUIRED", "manifest requires at least one explicit --path");
   }
   const policy = providedPolicy ?? loadPolicy(policyPath, { defaultStateDir: stateDir });
-  const plan = compileScope(policy, { repo, scope, project });
-  const repoRoot = plan.root;
+  const compiled = bundle
+    ? compileBundle(policy, { bundle })
+    : { repo, root: null, plans: [compileScope(policy, { repo, scope, project })] };
+  const plans = compiled.plans;
+  const repoRoot = bundle ? compiled.root : plans[0].root;
   const baseHead = currentHead(repoRoot);
   const normalizedSessionId = typeof sessionId === "string" && sessionId.trim()
     ? sessionId.trim()
@@ -191,8 +195,16 @@ export function generateOwnedManifest({
       throw manifestError("MANIFEST_PATH_DUPLICATE", `manifest path is duplicated: ${rawPath}`);
     }
     seen.add(rawPath);
-    if (!matchesScope(plan, rawPath)) {
-      throw manifestError("MANIFEST_PATH_OUT_OF_SCOPE", `manifest path is outside scope ${plan.scopeKey}: ${rawPath}`);
+    const owners = plans.filter((plan) => matchesScope(plan, rawPath));
+    if (owners.length === 0) {
+      const label = bundle ? `bundle ${bundle}` : `scope ${plans[0].scopeKey}`;
+      throw manifestError("MANIFEST_PATH_OUT_OF_SCOPE", `manifest path is outside ${label}: ${rawPath}`);
+    }
+    if (owners.length > 1) {
+      throw manifestError(
+        "BUNDLE_SCOPE_OVERLAP",
+        `manifest path is claimed by multiple bundle scopes (${owners.map((p) => p.scopeKey).join(", ")}): ${rawPath}`,
+      );
     }
     const before = baseBlobSha256(repoRoot, baseHead, rawPath);
     const after = worktreeSha256(repoRoot, rawPath);
@@ -243,7 +255,11 @@ function dirtyPathSet(repoRoot, { readOnly = false } = {}) {
   return dirty;
 }
 
-export function prepareOwnedCommit({ repoRoot, plan, manifestPath, readOnly = false }) {
+export function prepareOwnedCommit({ repoRoot, plan, plans, manifestPath, readOnly = false }) {
+  const activePlans = plans ?? [plan];
+  if (!Array.isArray(activePlans) || activePlans.length === 0) {
+    throw manifestError("MANIFEST_SCOPE_INVALID", "owned commit requires at least one scope plan");
+  }
   let manifest;
   try {
     manifest = loadOwnedManifestInput(manifestPath);
@@ -256,8 +272,16 @@ export function prepareOwnedCommit({ repoRoot, plan, manifestPath, readOnly = fa
   }
 
   for (const entry of manifest.files) {
-    if (!matchesScope(plan, entry.path)) {
+    const owners = activePlans.filter((candidatePlan) => matchesScope(candidatePlan, entry.path));
+    if (owners.length === 0) {
       return blocked("OWNED_PATH_OUT_OF_SCOPE", `owned path is outside scope: ${entry.path}`, entry.path);
+    }
+    if (owners.length > 1) {
+      return blocked(
+        "BUNDLE_SCOPE_OVERLAP",
+        `owned path is claimed by multiple bundle scopes (${owners.map((p) => p.scopeKey).join(", ")}): ${entry.path}`,
+        entry.path,
+      );
     }
     const baseSha = gitRevisionBlobSha256(repoRoot, manifest.baseHead, entry.path);
     if (baseSha !== entry.beforeSha256) {

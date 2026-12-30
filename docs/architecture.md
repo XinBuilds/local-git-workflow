@@ -23,6 +23,7 @@ Skill (judgment)
 6. 未跟踪文件默认不收。
 7. 锁与状态在策略配置的状态目录，不进入工作树。
 8. owned manifest 以 `base_head` 祖先关系、基线 blob、工作树 SHA-256、门禁后重校验与 index blob 五层条件证明内容归属；失配返回 `FOREIGN_CHANGE_DETECTED`，不猜 hunk 归属。
+9. 单 scope `sync` 保持最小安全原语；需要把跨目录的一次维护变更记为一个 commit 时，使用策略中显式声明的 `bundles` 与 `sync-bundle`。bundle 先证明组件 scope 互不重叠、逐一跑完全部门禁，再统一暂存和提交；它只改变提交分组，不放宽任何 scope 或归属规则。
 
 ## 宿主适配器接口（可选，宿主侧）
 

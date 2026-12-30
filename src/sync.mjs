@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 
-import { compileScope, loadPolicy } from "./policy.mjs";
+import { compileBundle, compileScope, loadPolicy } from "./policy.mjs";
 import { git, inspectReady, listChanges, selectScopeChanges } from "./repo.mjs";
 import { prepareOwnedCommit, verifyOwnedStaged } from "./manifest.mjs";
 import { resolvePolicyStateDir, withGlobalLock, writeState } from "./state.mjs";
@@ -252,6 +252,164 @@ export function commitScoped({
       });
 
       return { status: "committed", commit: shortSha, paths: candidates, warnings };
+    });
+  } catch (err) {
+    if (err && err.code === "LOCK_HELD") {
+      return { status: "blocked", reason: "LOCKED", warnings: [] };
+    }
+    throw err;
+  }
+}
+
+// Commits one explicit bundle of scopes as a single Git commit. Every
+// component gate runs before anything is staged; an owned manifest must map
+// each path to exactly one component scope.
+export function commitBundle({
+  policyPath,
+  bundle,
+  stateDir,
+  extraLocks,
+  ownedManifest,
+  commitPrefix = "git-workflow",
+} = {}) {
+  const policy = loadPolicy(policyPath, { defaultStateDir: stateDir });
+  const compiled = compileBundle(policy, { bundle });
+  const repoRoot = compiled.root;
+  const resolvedStateDir = stateDir ?? resolvePolicyStateDir(policy);
+
+  try {
+    return withGlobalLock(resolvedStateDir, () => {
+      const warnings = [];
+      for (const plan of compiled.plans) {
+        const ready = inspectReady({ repoRoot, plan, extraLocks });
+        if (!ready.ok) return blocked(ready.code, warnings);
+      }
+
+      let ownedSelection = null;
+      let candidates;
+      if (ownedManifest) {
+        const prepared = prepareOwnedCommit({
+          repoRoot,
+          plans: compiled.plans,
+          manifestPath: ownedManifest,
+        });
+        if (!prepared.ok) return blockedOwned(prepared);
+        ownedSelection = prepared;
+        candidates = prepared.candidates;
+      } else {
+        const changes = listChanges(repoRoot);
+        const ownerByPath = new Map();
+        const selected = [];
+        for (const plan of compiled.plans) {
+          const scopeSelection = selectScopeChanges(changes, plan);
+          for (const relPath of [...scopeSelection.tracked, ...scopeSelection.untracked]) {
+            const previous = ownerByPath.get(relPath);
+            if (previous) {
+              return blocked(
+                "BUNDLE_SCOPE_OVERLAP",
+                [`bundle ${bundle} scopes overlap on ${relPath}: ${previous}, ${plan.scopeKey}`],
+              );
+            }
+            ownerByPath.set(relPath, plan.scopeKey);
+            selected.push(relPath);
+          }
+        }
+        candidates = selected.sort();
+      }
+
+      for (const plan of compiled.plans) {
+        if (!plan.gateRequired) continue;
+        if (plan.gates.length === 0) {
+          return blocked("GATE_NOT_CONFIGURED", [`scope ${plan.scopeKey} has no configured gate`]);
+        }
+        for (const command of plan.gates) {
+          const result = runGate(command, plan.gateCwd);
+          if (result.code !== 0) {
+            warnings.push(`gate failed for ${plan.scopeKey}: ${command.join(" ")}`);
+            return blocked("GATE_FAILED", warnings);
+          }
+        }
+      }
+
+      if (ownedSelection) {
+        const prepared = prepareOwnedCommit({
+          repoRoot,
+          plans: compiled.plans,
+          manifestPath: ownedManifest,
+        });
+        if (!prepared.ok) return blockedOwned(prepared);
+        ownedSelection = prepared;
+        candidates = prepared.candidates;
+      }
+
+      if (candidates.length === 0) {
+        return { status: "no_changes", bundle, paths: [], warnings };
+      }
+
+      const add = git(repoRoot, ["add", "--", ...candidates]);
+      if (add.code !== 0) {
+        if (!restoreOwnedStagedPaths(repoRoot, candidates)) {
+          warnings.push("failed to restore partially staged paths");
+        }
+        return blocked("STAGE_FAILED", warnings);
+      }
+
+      const staged = git(repoRoot, ["diff", "--cached", "--name-status", "-z"]);
+      if (staged.code !== 0) {
+        if (!restoreOwnedStagedPaths(repoRoot, candidates)) {
+          warnings.push("failed to restore staged paths");
+        }
+        return blocked("GIT_STATUS_FAILED", warnings);
+      }
+      if (!setsEqual(new Set(parseNameStatusZ(staged.stdout)), new Set(candidates))) {
+        if (!restoreOwnedStagedPaths(repoRoot, candidates)) {
+          warnings.push("failed to restore staged paths");
+        }
+        return blocked("STAGE_MISMATCH", warnings);
+      }
+      if (ownedSelection) {
+        const verified = verifyOwnedStaged({
+          repoRoot,
+          manifest: ownedSelection.manifest,
+          paths: candidates,
+        });
+        if (!verified.ok) {
+          if (!restoreOwnedStagedPaths(repoRoot, candidates)) {
+            warnings.push("failed to restore staged paths");
+          }
+          return blockedOwned(verified);
+        }
+      }
+
+      const message = `${commitPrefix}: ${compiled.repo} bundle ${bundle}`;
+      const commit = git(repoRoot, ["commit", "-m", message]);
+      if (commit.code !== 0) {
+        if (!restoreOwnedStagedPaths(repoRoot, candidates)) {
+          warnings.push("failed to restore staged paths");
+        }
+        warnings.push(`commit failed: ${commit.stderr.trim() || `exit ${commit.code}`}`);
+        return { status: "commit_failed", reason: "COMMIT_FAILED", warnings };
+      }
+      const shortSha = git(repoRoot, ["rev-parse", "--short", "HEAD"]).stdout.trim();
+      writeState(resolvedStateDir, {
+        repo: compiled.repo,
+        bundle,
+        scopes: compiled.plans.map((plan) => plan.scopeKey),
+        commit: shortSha,
+        committedAt: new Date().toISOString(),
+        ...(ownedSelection
+          ? { sessionId: ownedSelection.manifest.sessionId, ownedPaths: candidates }
+          : {}),
+      });
+      return {
+        status: "committed",
+        repo: compiled.repo,
+        bundle,
+        scopes: compiled.plans.map((plan) => plan.scopeKey),
+        commit: shortSha,
+        paths: candidates,
+        warnings,
+      };
     });
   } catch (err) {
     if (err && err.code === "LOCK_HELD") {

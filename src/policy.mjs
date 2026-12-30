@@ -3,9 +3,11 @@ import path from "node:path";
 
 const SCHEMA_VERSION = 2;
 const KNOWN_SCOPE_TYPES = ["content", "project", "system", "tools", "state"];
-const ALLOWED_TOP_LEVEL_KEYS = new Set(["schema_version", "state_dir", "repos", "scopes", "gates"]);
+const ALLOWED_TOP_LEVEL_KEYS = new Set(["schema_version", "state_dir", "repos", "scopes", "gates", "bundles"]);
 const ALLOWED_REPO_KEYS = new Set(["root", "remote", "push_branches", "commit_branches", "project"]);
 const ALLOWED_SCOPE_KEYS = new Set(["repo", "include", "exclude", "allow_untracked", "cwd", "gate_required"]);
+const ALLOWED_BUNDLE_KEYS = new Set(["repo", "parts"]);
+const ALLOWED_BUNDLE_PART_KEYS = new Set(["scope", "project"]);
 const REPO_KEY_RE = /^[a-z][a-z0-9-]*$/;
 const PROJECT_SLUG_RE = /^[\p{L}\p{N}][\p{L}\p{N}._-]*$/u;
 
@@ -200,6 +202,65 @@ function validateScope(scopeKey, scope, repos) {
   };
 }
 
+function validateBundle(bundleKey, bundle, repos, scopes) {
+  if (!/^[a-z][a-z0-9-]*$/.test(bundleKey)) {
+    throw policyError(`invalid bundle key: ${bundleKey}`);
+  }
+  if (!isObject(bundle)) {
+    throw policyError(`bundle ${bundleKey} must be an object`);
+  }
+  for (const key of Object.keys(bundle)) {
+    if (!ALLOWED_BUNDLE_KEYS.has(key)) {
+      throw policyError(`bundle ${bundleKey} has unknown key: ${key}`);
+    }
+  }
+  const repo = bundle.repo;
+  if (typeof repo !== "string" || !(repo in repos)) {
+    throw policyError(`bundle ${bundleKey} references unknown repo: ${repo}`);
+  }
+  if (!Array.isArray(bundle.parts) || bundle.parts.length < 2) {
+    throw policyError(`bundle ${bundleKey} parts must contain at least two scope parts`);
+  }
+  const seen = new Set();
+  const parts = bundle.parts.map((part, index) => {
+    if (!isObject(part)) {
+      throw policyError(`bundle ${bundleKey} parts[${index}] must be an object`);
+    }
+    for (const key of Object.keys(part)) {
+      if (!ALLOWED_BUNDLE_PART_KEYS.has(key)) {
+        throw policyError(`bundle ${bundleKey} parts[${index}] has unknown key: ${key}`);
+      }
+    }
+    if (typeof part.scope !== "string" || !KNOWN_SCOPE_TYPES.includes(part.scope)) {
+      throw policyError(`bundle ${bundleKey} parts[${index}] has invalid scope: ${part.scope}`);
+    }
+    const scopeKey = `${repo}-${part.scope}`;
+    if (!(scopeKey in scopes)) {
+      throw policyError(`bundle ${bundleKey} parts[${index}] references unknown scope: ${scopeKey}`);
+    }
+    let project;
+    if (part.scope === "project") {
+      project = part.project ?? repos[repo].project;
+      if (project === undefined) {
+        throw policyError(`bundle ${bundleKey} parts[${index}] project scope requires project`);
+      }
+      validateProjectSlug(project);
+      if (repos[repo].project !== undefined && project !== repos[repo].project) {
+        throw policyError(`bundle ${bundleKey} parts[${index}] project does not match repo ${repo}`);
+      }
+    } else if (part.project !== undefined) {
+      throw policyError(`bundle ${bundleKey} parts[${index}] project is only valid for project scope`);
+    }
+    const signature = `${part.scope}:${project ?? ""}`;
+    if (seen.has(signature)) {
+      throw policyError(`bundle ${bundleKey} contains duplicate part: ${signature}`);
+    }
+    seen.add(signature);
+    return { scope: part.scope, ...(project === undefined ? {} : { project }) };
+  });
+  return { repo, parts };
+}
+
 function validatePolicy(raw, policyDir, options = {}) {
   if (!isObject(raw)) {
     throw policyError("policy must be a JSON object");
@@ -267,7 +328,16 @@ function validatePolicy(raw, policyDir, options = {}) {
       }
     }
   }
-  return { schemaVersion: raw.schema_version, policyDir, stateDir, repos, scopes, gates };
+  const bundles = {};
+  if (raw.bundles !== undefined) {
+    if (!isObject(raw.bundles)) {
+      throw policyError("bundles must be an object");
+    }
+    for (const [bundleKey, bundle] of Object.entries(raw.bundles)) {
+      bundles[bundleKey] = validateBundle(bundleKey, bundle, repos, scopes);
+    }
+  }
+  return { schemaVersion: raw.schema_version, policyDir, stateDir, repos, scopes, gates, bundles };
 }
 
 export function loadPolicy(policyPath, { defaultStateDir } = {}) {
@@ -332,6 +402,28 @@ export function compileScope(policy, options = {}) {
     gateCwd,
     gateRequired: scopeDef.gateRequired,
   };
+}
+
+export function compileBundle(policy, { bundle } = {}) {
+  if (typeof bundle !== "string" || !bundle) {
+    throw policyError("bundle must be a non-empty string");
+  }
+  const bundleDef = policy.bundles && Object.hasOwn(policy.bundles, bundle)
+    ? policy.bundles[bundle]
+    : undefined;
+  if (!bundleDef) {
+    throw policyError(`unknown bundle: ${bundle}`);
+  }
+  const plans = bundleDef.parts.map((part) => compileScope(policy, {
+    repo: bundleDef.repo,
+    scope: part.scope,
+    ...(part.project === undefined ? {} : { project: part.project }),
+  }));
+  const root = plans[0].root;
+  if (plans.some((plan) => plan.root !== root)) {
+    throw policyError(`bundle ${bundle} spans multiple repositories`);
+  }
+  return { repo: bundleDef.repo, bundle, root, plans };
 }
 
 export function matchesScope(plan, relPath) {

@@ -99,6 +99,10 @@ git-workflow sync --policy git-workflow.config.json \
 git-workflow sync --policy git-workflow.config.json \
   --repo app --scope project --reviewed [--plan] [--push] [--json]
 
+# 把策略里显式声明的多个 scope 作为一次维护提交；全部组件门禁先通过，再统一暂存与提交
+git-workflow sync-bundle --policy git-workflow.config.json \
+  --bundle maintenance --owned-manifest session-owned.json --reviewed --json
+
 # 仅从显式路径生成会话归属清单（schema v1）
 git-workflow manifest --policy git-workflow.config.json \
   --repo app --scope project --session-id <id> \
@@ -132,10 +136,12 @@ git-workflow status --policy git-workflow.config.json [--json]
 - `repos`：任意仓库键 → 独立 `root`、`remote`、`push_branches`、可选 `commit_branches`，项目仓库可声明默认 `project`；`commit_branches` 缺省回退 `push_branches`；
 - `scopes`：`<repo>-<scope>` 命中路径；项目 scope 默认必须有门禁，可用 `gate_required: false` 显式豁免；
 - `gates`：按 scope／project 声明的 argv 命令；cwd 默认仓库根，可用 scope `cwd` 覆盖。
+- `bundles`（可选）：命名一次维护提交包含的 `repo` 与 `parts`；每个 part 引用一个现有 scope（project scope 还需 project）。bundle 只负责把多个 scope 合成一个 Git commit，不替代任何组件 scope 的 include／exclude、门禁或归属验证。
 
 行为边界：
 
 - 只暂存当前仓库、当前 scope 的精确路径，不运行 `git add -A`；
+- `sync-bundle` 是单 scope `sync` 之上的显式维护入口：同一 repo 的所有组件 scope 先完成候选计算与门禁，任一失败则零暂存、零提交；全部通过后只提交一次，消息为 `<prefix>: <repo> bundle <bundle>`。同一路径命中多个组件 scope 时以 `BUNDLE_SCOPE_OVERLAP` 阻断。`manifest --bundle` 可为一个 bundle 生成 owned manifest；
 - 可选 `--owned-manifest <path>` 把候选进一步收窄为 `scope ∩ manifest`；清单记录 `session_id`、`base_head` 和每个路径的前后 SHA-256。控制器在门禁前后校验工作树哈希，暂存后再核对 index blob；任一不符返回 `FOREIGN_CHANGE_DETECTED`，不提交、不改动其他脏文件；
 - **单写者**：同一工作树／分支同一时间只让一个写入会话负责；并行 Agent 使用隔离 worktree 或分支。共享 scope 混有他会话 WIP 时，只提交经审阅的本会话 manifest 路径；同一文件有他会话改动就停下并留给他方；
 - 清单显式列出的未跟踪新文件允许提交，不需要 `allow_untracked`；清单不列出的未跟踪文件仍保持不动；

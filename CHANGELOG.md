@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.11.0 — 2026-12-29
+
+- Add `git-workflow sync-bundle --bundle <name> --reviewed` for one explicit cross-scope maintenance commit inside one repository; single-scope `sync` remains unchanged as the low-level primitive;
+- Require an explicit policy `bundles.<name>` declaration whose component scopes all compile against the same repository; a dirty path claimed by multiple components blocks with `BUNDLE_SCOPE_OVERLAP`;
+- Run every component gate before staging any path; any missing or failing gate blocks with a clean index and no commit;
+- Support `manifest --bundle` and `sync-bundle --owned-manifest` so reviewed new/deleted files across component scopes keep the same five-layer ownership verification;
+- Commit the accepted bundle as `<prefix>: <repo> bundle <name>` and record the bundle plus component scopes in controller state.
+
 ## 0.10.0 — 2026-12-25
 
 - Extend CI to Ubuntu, macOS and Windows on Node.js 20 and 22, with one cross-platform installation smoke script; all six jobs pass, while Windows 10/11 real-machine verification remains outstanding and Windows is documented as an unverified target, not supported;

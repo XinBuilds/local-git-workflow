@@ -3,7 +3,7 @@ name: triaging-local-git-changes
 description: Read-only-first triage and gated sync of local Git working trees and branches. Use when asked what local changes remain, which files should be committed, ignored, or backed up, why a branch is ahead/behind/diverged, how to handle a shared branch with mixed unpushed commits, how to clean up a dirty repository safely, or how to sync completed changes at session closeout.
 license: LicenseRef-MITNC-1.1
 metadata:
-  version: "0.10.0"
+  version: "0.11.0"
   compatibility: Requires git. The bundled product CLI and inventory wrapper require Node.js 20+. GitHub PR inspection may use gh CLI.
 ---
 

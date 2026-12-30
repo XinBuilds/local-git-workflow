@@ -7,8 +7,12 @@ Use this reference when a repository is covered by `git-workflow` policy or by a
 ```bash
 git-workflow sync --policy <config> --repo <key> --scope <scope> \
   [--project <slug>] [--owned-manifest <manifest.json>] --reviewed [--plan] [--push] [--json]
+git-workflow sync-bundle --policy <config> --bundle <name> \
+  [--owned-manifest <manifest.json>] --reviewed [--json]
 git-workflow manifest --policy <config> --repo <key> --scope <scope> \
   [--project <slug>] [--session-id <id>] --path <repo-relative-posix-path>... [--out <path>] [--json]
+git-workflow manifest --policy <config> --bundle <name> \
+  [--session-id <id>] --path <repo-relative-posix-path>... [--out <path>] [--json]
 git-workflow push --policy <config> --repo <key> --reviewed [--json]
 git-workflow receive --policy <config> --repo <key> [--merge] [--json]
 git-workflow status --policy <config> [--json]
@@ -21,6 +25,7 @@ git-workflow status --policy <config> [--json]
 - `--json` returns a single parseable result. Treat any status other than `no_changes`, `committed`, `pushed`, `up_to_date` as not complete.
 - `receive` is fast-forward only by default. With explicit `--merge`, a diverged branch receives one ordinary `--no-ff` merge commit instead of blocking; fast-forwardable remotes still return `received`, a remote that is merely behind returns `up_to_date`, incoming paths overlapping local uncommitted work return `blocked_local_changes`, and merge conflicts are aborted and reported as `blocked_conflict`. Success statuses are `received`, `merged`, `up_to_date`; `receive --merge` never rebases or force-pushes and does not push by itself.
 - `--owned-manifest` narrows candidates to `scope ∩ manifest`; the manifest lists this session's paths plus `base_head` and before/after SHA-256. The controller checks worktree content before and after gates and staged index blobs. Any mismatch returns `FOREIGN_CHANGE_DETECTED`; other dirty files stay untouched.
+- `sync-bundle` is the explicit higher-level maintenance interface over single-scope `sync`: policy `bundles.<name>` lists multiple component scopes in one repository. The controller verifies disjoint ownership, runs every component gate before staging, then creates one `<prefix>: <repo> bundle <name>` commit. One failed gate means no staged paths and no commit.
 
 ## Policy model
 

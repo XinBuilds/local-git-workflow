@@ -8,6 +8,7 @@ import { generateOwnedManifest } from "./manifest.mjs";
 import { planSync } from "./plan.mjs";
 import { readState, resolvePolicyStateDir } from "./state.mjs";
 import {
+  commitBundle as realSyncBundleRepo,
   pushRepo as realPushRepo,
   receiveRepo as realReceiveRepo,
   syncRepo as realSyncRepo,
@@ -27,6 +28,7 @@ const BOOL_FLAGS = {
 };
 
 const VALUE_FLAGS = {
+  "--bundle": "bundle",
   "--owned-manifest": "ownedManifest",
   "--project": "project",
   "--policy": "policy",
@@ -146,9 +148,52 @@ function runSyncCommand(options, deps) {
   return { exitCode: statusToExit(result.status), reason: result.reason, sync: [result] };
 }
 
+function runSyncBundleCommand(options, deps) {
+  const { bundle, reviewed = false, policy, ownedManifest } = options;
+  if (!bundle) return { exitCode: 2, reason: "sync-bundle requires --bundle", sync: [] };
+  if (options.repo || options.scope || options.project || options.push || options.plan || options.merge) {
+    return {
+      exitCode: 2,
+      reason: "sync-bundle accepts only --bundle, --policy, --owned-manifest, --reviewed and --json",
+      sync: [],
+    };
+  }
+  const resolvedPolicyPath = policy ?? defaultPolicyPath();
+  try {
+    loadPolicy(resolvedPolicyPath);
+  } catch (err) {
+    return { exitCode: 2, reason: err.message, sync: [] };
+  }
+  if (!reviewed) return { exitCode: 1, reason: "REVIEW_REQUIRED", sync: [] };
+  let result;
+  try {
+    result = deps.syncBundleRepo({
+      policyPath: resolvedPolicyPath,
+      bundle,
+      ownedManifest,
+    });
+  } catch (err) {
+    return { exitCode: 2, reason: err.message, sync: [] };
+  }
+  return {
+    exitCode: statusToExit(result.status),
+    command: "sync-bundle",
+    status: result.status,
+    bundle,
+    ...(result.commit ? { commit: result.commit } : {}),
+    ...(result.reason ? { reason: result.reason } : {}),
+    sync: [result],
+  };
+}
+
 function runManifestCommand(options) {
-  const { repo, scope, project, policy, sessionId, paths, out } = options;
-  if (!repo || !scope) return { exitCode: 2, reason: "manifest requires --repo and --scope" };
+  const { repo, scope, project, bundle, policy, sessionId, paths, out } = options;
+  if (bundle && (repo || scope || project)) {
+    return { exitCode: 2, reason: "manifest accepts either --bundle or --repo/--scope, not both" };
+  }
+  if (!bundle && (!repo || !scope)) {
+    return { exitCode: 2, reason: "manifest requires --bundle or --repo and --scope" };
+  }
   if (!Array.isArray(paths) || paths.length === 0) {
     return { exitCode: 2, reason: "manifest requires at least one --path" };
   }
@@ -160,6 +205,7 @@ function runManifestCommand(options) {
       repo,
       scope,
       project,
+      bundle,
       sessionId,
       paths,
     });
@@ -284,6 +330,7 @@ function runVersionCommand(argv) {
 export function runCli(argv = process.argv.slice(2), deps = {}) {
   const resolvedDeps = {
     syncRepo: realSyncRepo,
+    syncBundleRepo: realSyncBundleRepo,
     pushRepo: realPushRepo,
     receiveRepo: realReceiveRepo,
     doctor: runDoctor,
@@ -311,11 +358,17 @@ export function runCli(argv = process.argv.slice(2), deps = {}) {
   if (parsed.cmd === "manifest" && (parsed.options.plan || parsed.options.push || parsed.options.reviewed || parsed.options.ownedManifest)) {
     return { exitCode: 2, reason: "invalid option for manifest" };
   }
+  if (parsed.options.bundle && !["manifest", "sync-bundle"].includes(parsed.cmd)) {
+    return { exitCode: 2, reason: "--bundle is only valid for manifest or sync-bundle" };
+  }
 
   let result;
   switch (parsed.cmd) {
     case "sync":
       result = runSyncCommand(parsed.options, resolvedDeps);
+      break;
+    case "sync-bundle":
+      result = runSyncBundleCommand(parsed.options, resolvedDeps);
       break;
     case "push":
       result = runPushCommand(parsed.options, resolvedDeps);

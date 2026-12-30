@@ -80,8 +80,8 @@ test("public README, docs and Skill contain no host-only closeout commands or st
 test("package and changelog publish the current breaking-change version", () => {
   const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
   const changelog = readFileSync(join(ROOT, "CHANGELOG.md"), "utf8");
-  assert.equal(pkg.version, "0.10.0");
-  assert.match(changelog, /^## 0\.10\.0 — 2026-12-25$/m);
+  assert.equal(pkg.version, "0.11.0");
+  assert.match(changelog, /^## 0\.11\.0 — 2026-12-29$/m);
   assert.doesNotMatch(changelog, /^## Unreleased$/m);
 });
 
